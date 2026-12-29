@@ -75,6 +75,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
 
     // Load Manager
     NekoGui::profileManager->LoadManager();
+    NekoGui_sub::MigrateStoredManagedPorts();
 
     // Setup misc UI
     // ЛЕСНАЯ ТЕМА — У КАЖДОГО. До 16.07.2026 по умолчанию стояла системная, и
@@ -643,6 +644,33 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
                 this, &MainWindow::on_menu_manage_groups_triggered);
         connect(shell, &GreenRhythm::MainShell::removeSelectedServersRequested,
                 this, &MainWindow::on_menu_delete_triggered);
+        connect(shell, &GreenRhythm::MainShell::removeSubscriptionRequested, this, [this] {
+            auto *manager = NekoGui::profileManager;
+            const auto group = manager->CurrentGroup();
+            if (!group || group->url.isEmpty()) return;
+            const auto active = manager->GetProfile(NekoGui::dataStore->started_id);
+            if (active && active->gid == group->id) {
+                QMessageBox::information(this, tr("Удаление подписки"),
+                    tr("Сейчас подключён сервер этой подписки. Сначала выберите сервер другой группы или отключитесь."));
+                return;
+            }
+            QMessageBox confirm(QMessageBox::Question, tr("Удаление подписки"),
+                tr("Удалить подписку #%1 «%2» с этого устройства вместе со всеми серверами группы?\nОплаченный доступ сохранится.")
+                    .arg(group->id + 1).arg(group->name), QMessageBox::Yes | QMessageBox::No, this);
+            confirm.setTextFormat(Qt::PlainText);
+            confirm.setDefaultButton(QMessageBox::No);
+            if (confirm.exec() != QMessageBox::Yes) return;
+            bool deleted;
+            {
+                QMutexLocker locker(&manager->mutex);
+                deleted = manager->GetGroup(group->id) == group && manager->DeleteGroup(group->id);
+            }
+            refresh_groups();
+            if (auto *dialog = findChild<DialogManageGroups *>()) dialog->reloadGroups();
+            if (deleted && shell) shell->setServerImportStatus(tr("Подписка удалена с этого устройства."), false);
+            if (!deleted) QMessageBox::warning(this, tr("Удаление подписки"),
+                tr("Не удалось удалить подписку. Проверьте подключение к её серверам и права на файлы группы."));
+        });
         connect(ui->proxyListTable, &QTableWidget::itemSelectionChanged, this, [this] {
             shell->setServerRemovalEnabled(!get_now_selected_list().isEmpty());
         });
@@ -1120,13 +1148,15 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
         MW_show_log(tr("В «Маршрутах» можно просмотреть стандартные правила версии %1. Текущие правила сохранены.")
             .arg(GreenRhythm::RouteDefaultsPolicy::Revision));
 
-    TM_auto_update_subsctiption = new QTimer;
+    TM_auto_update_subsctiption = new QTimer(this);
     TM_auto_update_subsctiption_Reset_Minute = [&](int m) {
         TM_auto_update_subsctiption->stop();
-        if (m >= 30) TM_auto_update_subsctiption->start(m * 60 * 1000);
+        // Check due dates locally. Opening settings must not postpone an overdue feed.
+        if (GreenRhythm::SubscriptionSchedule::isOn(m)) TM_auto_update_subsctiption->start(60000);
     };
-    connect(TM_auto_update_subsctiption, &QTimer::timeout, this, [&] { UI_update_all_groups(true); });
+    connect(TM_auto_update_subsctiption, &QTimer::timeout, this, &UI_update_due_subscriptions);
     TM_auto_update_subsctiption_Reset_Minute(NekoGui::dataStore->sub_auto_update);
+    QTimer::singleShot(15000, this, &UI_update_due_subscriptions);
     // Страница «Настройки» — после миграции интервала выше: иначе первый запуск
     // после обновления показал бы прежнее число.
     refresh_app_options();
@@ -1243,6 +1273,7 @@ void MainWindow::show_group(int gid) {
     }
 
     // show proxies
+    if (shell) shell->setSubscriptionRemovalVisible(!group->url.isEmpty());
     GroupSortAction gsa;
     gsa.scroll_to_started = true;
     refresh_proxy_list_impl(-1, gsa);
@@ -2041,6 +2072,8 @@ void MainWindow::sync_shell_servers() {
     {
         QMutexLocker locker(&NekoGui::profileManager->mutex);
         const auto labels = serverGroupLabels();
+        const auto current = NekoGui::profileManager->CurrentGroup();
+        shell->setSubscriptionRemovalVisible(current && !current->url.isEmpty());
         for (const auto gid : NekoGui::profileManager->groupsTabOrder) {
             const auto group = NekoGui::profileManager->GetGroup(gid);
             if (!group) continue;
@@ -2053,6 +2086,7 @@ void MainWindow::sync_shell_servers() {
             }
         }
     }
+    if (chosen_server_id >= 0 && !NekoGui::profileManager->GetProfile(chosen_server_id)) chosen_server_id = -1;
     shell->setServers(items, chosen_server_id);
 }
 
@@ -2491,6 +2525,9 @@ void MainWindow::on_menu_delete_triggered() {
         return;
     }
     auto prompt = tr("Удалить выбранные серверы (%1)?").arg(ents.size());
+    const auto group = NekoGui::profileManager->CurrentGroup();
+    if (group && !group->url.isEmpty())
+        prompt += '\n' + tr("Подписка останется. При обновлении серверы могут вернуться. Чтобы убрать группу, нажмите «Удалить подписку».");
     if (ents.size() != before) prompt += '\n' + tr("Подключённый сервер будет сохранён.");
     if (QMessageBox::question(this, tr("Удаление серверов"), prompt,
                              QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;

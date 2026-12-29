@@ -2,6 +2,7 @@
 #include "ui_GroupItem.h"
 
 #include "ui/edit/dialog_edit_group.h"
+#include "ui/dialog_manage_groups.h"
 #include "main/GuiUtils.hpp"
 #include "main/BrandingConstants.hpp"
 #include "sub/GroupUpdater.hpp"
@@ -105,6 +106,7 @@ void GroupItem::refresh_data() {
         }
     }
     QTimer::singleShot(0, this, [this] {
+        if (!item) return;
         adjustSize();
         item->setSizeHint(sizeHint());
         if (auto *owner = parentWidget()) owner->adjustSize();
@@ -118,7 +120,7 @@ void GroupItem::on_update_sub_clicked() {
 void GroupItem::on_edit_clicked() {
     auto dialog = new DialogEditGroup(ent, parentWindow);
     connect(dialog, &QDialog::finished, this, [=] {
-        if (dialog->result() == QDialog::Accepted) {
+        if (dialog->result() == QDialog::Accepted && NekoGui::profileManager->GetGroup(ent->id) == ent) {
             ent->Save();
             refresh_data();
             MW_dialog_message(Dialog_DialogManageGroups, "refresh" + Int2String(ent->id));
@@ -138,12 +140,12 @@ void GroupItem::on_remove_clicked() {
     if (QMessageBox::question(this, tr("Удаление группы"),
                              tr("Удалить группу #%1 «%2» и все её серверы?").arg(ent->id + 1).arg(ent->name),
                              QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
-    if (!manager->DeleteGroup(ent->id)) {
+    if (manager->GetGroup(ent->id) != ent || !manager->DeleteGroup(ent->id)) {
         refresh_data();
         MW_dialog_message(Dialog_DialogManageGroups, "refresh-1");
-        QMessageBox::warning(this, tr("Удаление группы"), tr("Не удалось удалить группу. Проверьте, что она не последняя и её серверы отключены."));
+        QMessageBox::warning(this, tr("Удаление группы"), tr("Не удалось удалить группу. Нельзя удалить последнюю локальную группу или группу подключённого сервера."));
         return;
     }
     MW_dialog_message(Dialog_DialogManageGroups, "refresh-1");
-    delete item;
+    if (auto *dialog = qobject_cast<DialogManageGroups *>(parentWindow)) dialog->reloadGroups();
 }

@@ -29,6 +29,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QInputDialog>
+#include <QNetworkProxy>
 #include <QTemporaryDir>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -316,13 +317,25 @@ int main(int argc, char **argv) {
     check(http.listen(QHostAddress::LocalHost), "local subscription fixture listens");
     QByteArray body = fixture("subscription").toUtf8().toBase64();
     int status = 200;
+    int requests = 0;
+    int transientFailures = 0;
+    bool stallNext = false;
     QObject::connect(&http, &QTcpServer::newConnection, &http, [&] {
         while (auto *s = http.nextPendingConnection()) {
             QObject::connect(s, &QTcpSocket::disconnected, s, &QObject::deleteLater);
             auto respond = [&, s] {
                 if (!s->bytesAvailable()) return;
                 const auto request = s->readAll();
-                const int responseCode = request.startsWith("GET /batch-missing?") ? 404 : status;
+                ++requests;
+                if (stallNext) {
+                    stallNext = false;
+                    return;
+                }
+                int responseCode = request.startsWith("GET /batch-missing?") ? 404 : status;
+                if (transientFailures > 0) {
+                    --transientFailures;
+                    responseCode = 502;
+                }
                 s->write("HTTP/1.1 " + QByteArray::number(responseCode) + " Result\r\nContent-Type: text/plain\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
                 s->disconnectFromHost();
             };
@@ -346,6 +359,21 @@ int main(int argc, char **argv) {
     NekoGui_sub::groupUpdater->Update(url, group->id, true);
     check(NekoGui::profileManager->GetProfile(firstId) != nullptr, "first unchanged profile keeps identity on refresh");
     const auto count = group->Profiles().size();
+    for (bool stall : {false, true}) {
+        const int before = requests;
+        transientFailures = stall ? 0 : 1;
+        stallNext = stall;
+        QEventLoop retry;
+        QObject::connect(NekoGui_sub::groupUpdater, &NekoGui_sub::GroupUpdater::asyncUpdateCallback,
+                         &retry, [&](int gid) { if (gid == group->id) retry.quit(); });
+        NekoGui_sub::groupUpdater->RefreshSubscription(url, group->id);
+        QTimer::singleShot(25000, &retry, &QEventLoop::quit);
+        retry.exec();
+        check(requests == before + 2 && group->Profiles().size() == count &&
+              NekoGui::profileManager->GetProfile(firstId) && group->last_update_outcome != 2,
+              stall ? "subscription timeout retries once and preserves saved profiles"
+                    : "transient HTTP failure retries once and preserves saved profiles");
+    }
     group->sub_last_update = 123;
     const auto stamp = group->sub_last_update;
     body = "<html>upstream maintenance</html>";
@@ -839,7 +867,88 @@ int main(int argc, char **argv) {
           "latency test config cannot start automatic GeoIP downloads");
     NekoGui::dataStore->routing = std::move(originalRouting);
 
+    {
+        auto subscription = NekoGui::ProfileManager::NewGroup();
+        subscription->url = QStringLiteral("https://orsana.adshkola.ru:3213/test");
+        check(NekoGui::profileManager->AddGroup(subscription), "managed migration fixture group saved");
+        auto managed = NekoGui::ProfileManager::NewProxyEntity("vless");
+        auto manual = NekoGui::ProfileManager::NewProxyEntity("vless");
+        auto other = NekoGui::ProfileManager::NewProxyEntity("vless");
+        check(managed->TrojanVLESSBean()->TryParseLink(fixture("managed").replace("203.0.113.1", "orsana.adshkola.ru")) &&
+                  manual->TrojanVLESSBean()->TryParseLink(fixture("manual").replace("203.0.113.1", "orsana.adshkola.ru")) &&
+                  other->TrojanVLESSBean()->TryParseLink(fixture("other")),
+              "managed, manual and unrelated old profiles parse");
+        managed->origin = other->origin = NekoGui::ProxyEntity::Subscription;
+        manual->origin = NekoGui::ProxyEntity::Manual;
+        for (const auto &profile : {managed, manual, other})
+            check(NekoGui::profileManager->AddProfile(profile, subscription->id), "old fixture profile saved");
+        const auto managedId = managed->id;
+        const auto manualFile = read(manual->fn);
+        const auto otherFile = read(other->fn);
+        NekoGui_sub::MigrateStoredManagedPorts();
+        NekoGui_sub::MigrateStoredManagedPorts();
+        const auto outbound = managed->bean->BuildCoreObjSingBox().outbound;
+        check(managed->id == managedId && outbound.value("server_port").toInt() == 8443,
+              "startup migrates the saved profile before generating its first core config");
+        check(manual->bean->serverPort == 443 && other->bean->serverPort == 443 &&
+                  read(manual->fn) == manualFile && read(other->fn) == otherFile,
+              "startup migration preserves manual and unrelated profiles");
+    }
+
     const auto args = app.arguments();
+    const auto migrationIndex = args.indexOf("--verify-live-port-migration");
+    if (migrationIndex >= 0 && migrationIndex + 1 < args.size()) {
+        const auto url = QString::fromUtf8(read(args[migrationIndex + 1])).trimmed();
+        const auto proxy = QNetworkProxy::applicationProxy();
+        const int isolatedProxyPort = qEnvironmentVariableIntValue("GR_TEST_SUBSCRIPTION_PROXY_PORT");
+        if (isolatedProxyPort > 0 && isolatedProxyPort < 65536)
+            QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::HttpProxy, "127.0.0.1", isolatedProxyPort));
+        auto group = NekoGui::ProfileManager::NewGroup();
+        group->url = url;
+        check(NekoGui::profileManager->AddGroup(group), "isolated existing subscription created");
+        NekoGui::dataStore->sub_clear = false;
+        NekoGui::dataStore->sub_use_proxy = false;
+        NekoGui::dataStore->sub_insecure = false;
+        NekoGui_sub::groupUpdater->Update(url, group->id, true);
+        const auto profiles = group->ProfilesWithOrder();
+        check(profiles.size() == 2, "actual subscription contains both VLESS profiles");
+        if (profiles.size() == 2) {
+            for (const auto &profile : profiles) {
+                check(profile->type == "vless" && profile->bean->serverPort == 8443,
+                      "production profile advertises 8443");
+                profile->bean->serverPort = 443;
+                profile->bean->name += " (old label)";
+                profile->origin = NekoGui::ProxyEntity::Unclassified;
+                check(profile->Save(), "pre-migration profile persisted with legacy origin and port 443");
+            }
+            const auto active = profiles.first();
+            const int activeId = active->id;
+            const auto routeBefore = NekoGui::dataStore->routing->ToJsonBytes();
+            NekoGui::dataStore->started_id = activeId;
+            NekoGui::dataStore->remember_id = activeId;
+            group->sub_last_update = 1;
+            NekoGui::profileManager->groupsTabOrder = {group->id};
+            QEventLoop loop;
+            QObject::connect(NekoGui_sub::groupUpdater, &NekoGui_sub::GroupUpdater::asyncUpdateCallback,
+                             &loop, [&](int gid) { if (gid == group->id) loop.quit(); });
+            QTimer::singleShot(15000, &loop, &QEventLoop::quit);
+            UI_update_all_groups(true, QDateTime::currentSecsSinceEpoch() - 120 * 60);
+            loop.exec();
+            for (const auto &profile : profiles) {
+                auto reloaded = NekoGui::ProfileManager::NewProxyEntity(profile->type);
+                reloaded->fn = profile->fn;
+                check(reloaded->Load() && reloaded->id == profile->id && reloaded->bean->serverPort == 8443,
+                      "automatic refresh upgrades the legacy port on disk with the existing ID");
+            }
+            check(group->ProfilesWithOrder() == profiles && NekoGui::dataStore->started_id == activeId &&
+                      NekoGui::dataStore->remember_id == activeId &&
+                      NekoGui::dataStore->routing->ToJsonBytes() == routeBefore,
+                  "refresh keeps selection, active ID, route settings and profile count");
+            NekoGui_sub::groupUpdater->Update(url, group->id, true);
+            check(group->ProfilesWithOrder() == profiles, "same subscription refresh remains idempotent");
+        }
+        QNetworkProxy::setApplicationProxy(proxy);
+    }
     const auto storedIndex = args.indexOf("--stored-profile-file");
     const auto liveIndex = storedIndex >= 0 ? storedIndex : args.indexOf("--live-url-file");
     if (liveIndex >= 0 && liveIndex + 2 < args.size()) {
@@ -909,6 +1018,77 @@ int main(int argc, char **argv) {
                   "external TUN also preserves the System selection");
             write(output + "/built-external-tun.json", QJsonDocument(externalTun).toJson());
         }
+    }
+    {
+        QTemporaryDir removal;
+        const auto previous = QDir::currentPath();
+        if (!removal.isValid() || !QDir::setCurrent(removal.path())) return 1;
+        QDir().mkdir("groups");
+        QDir().mkdir("profiles");
+        auto *manager = NekoGui::profileManager;
+        manager->LoadManager();
+        const auto subscription = manager->GetGroup(manager->groupsTabOrder.first());
+        subscription->url = QStringLiteral("https://example.invalid/feed");
+        subscription->name = QStringLiteral("old feed");
+        subscription->Save();
+        NekoGui::dataStore->current_group = subscription->id;
+        const auto server = NekoGui::ProfileManager::NewProxyEntity("vless");
+        check(server->TrojanVLESSBean()->TryParseLink(fixture("old")) &&
+              manager->AddProfile(server, subscription->id), "last subscription fixture");
+        subscription->url = url;
+        const auto originalInterval = NekoGui::dataStore->sub_auto_update;
+        const int beforeAuto = requests;
+        NekoGui::dataStore->sub_auto_update = -120;
+        UI_update_due_subscriptions();
+        NekoGui::dataStore->sub_auto_update = 120;
+        subscription->skip_auto_update = true;
+        UI_update_due_subscriptions();
+        subscription->skip_auto_update = false;
+        subscription->sub_last_update = QDateTime::currentSecsSinceEpoch();
+        UI_update_due_subscriptions();
+        check(requests == beforeAuto, "disabled, excluded and fresh subscriptions skip auto-refresh");
+        const auto tick = [&] {
+            QEventLoop loop;
+            QObject::connect(NekoGui_sub::groupUpdater, &NekoGui_sub::GroupUpdater::asyncUpdateCallback,
+                             &loop, [&](int gid) { if (gid == subscription->id) loop.quit(); });
+            QTimer::singleShot(6000, &loop, &QEventLoop::quit);
+            UI_update_due_subscriptions();
+            loop.exec();
+            QCoreApplication::processEvents();
+        };
+        subscription->sub_last_update = QDateTime::currentSecsSinceEpoch() - 7201;
+        transientFailures = 2;
+        status = 200;
+        body = fixture("automatically-recovered").toUtf8().toBase64();
+        tick();
+        check(requests == beforeAuto + 2 && subscription->auto_retry_minutes == 1 &&
+              subscription->auto_retry_after > QDateTime::currentSecsSinceEpoch() &&
+              manager->GetProfile(server->id) == server, "temporary outage schedules early retry and keeps server");
+        UI_update_due_subscriptions();
+        check(requests == beforeAuto + 2, "backoff prevents rapid retries");
+        subscription->auto_retry_after = 0;
+        tick();
+        check(requests == beforeAuto + 3 && subscription->auto_retry_minutes == 0 &&
+              subscription->last_update_outcome == 1 && subscription->Profiles().size() == 2,
+              "due retry applies new subscription without a manual update");
+        NekoGui::dataStore->sub_auto_update = originalInterval;
+        NekoGui::dataStore->started_id = server->id;
+        check(!manager->DeleteGroup(subscription->id) && manager->groups.size() == 1 &&
+              QFileInfo::exists(server->fn), "connected last subscription protected");
+        NekoGui::dataStore->started_id = -1;
+        check(manager->DeleteGroup(subscription->id) && manager->groups.size() == 1 &&
+              manager->CurrentGroup() && manager->CurrentGroup()->url.isEmpty() &&
+              manager->profiles.empty(), "last subscription replaced immediately by empty local tab");
+        check(!subscription->Save() && !server->Save() && !QFileInfo::exists(subscription->fn) &&
+              !QFileInfo::exists(server->fn), "stale callbacks cannot restore deleted files");
+        const auto empty = NekoGui::ProfileManager::NewGroup();
+        empty->url = QStringLiteral("https://example.invalid/empty");
+        check(manager->AddGroup(empty) && manager->DeleteGroup(empty->id), "empty subscription removed");
+        manager->LoadManager();
+        check(manager->groups.size() == 1 && manager->groupsTabOrder.size() == 1 &&
+              manager->CurrentGroup() && manager->CurrentGroup()->url.isEmpty() && manager->profiles.empty(),
+              "removed subscriptions stay gone after reload");
+        QDir::setCurrent(previous);
     }
     std::cout << checks << " checks, " << failures << " failures\n";
     return failures ? 1 : 0;

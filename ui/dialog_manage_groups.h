@@ -20,6 +20,7 @@ public:
     explicit DialogManageGroups(QWidget *parent = nullptr);
 
     ~DialogManageGroups() override;
+    void reloadGroups();
 
 private:
     Ui::DialogManageGroups *ui;

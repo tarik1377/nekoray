@@ -23,6 +23,9 @@ namespace NekoGui {
         std::atomic<int> last_update_outcome{0};
         // Transient ordering of overlapping subscription responses.
         quint64 last_subscription_request = 0;
+        // In-memory backoff. A restart can try a stale feed immediately.
+        qint64 auto_retry_after = 0;
+        int auto_retry_minutes = 0;
 
         // list ui
         bool manually_column_width = false;

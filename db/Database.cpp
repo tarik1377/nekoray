@@ -302,6 +302,7 @@ namespace NekoGui {
         if (dataStore->started_id == id) return;
         const QString path = QStringLiteral("profiles/%1.json").arg(id);
         if (QFileInfo::exists(path) && !QFile::remove(path)) return;
+        if (profiles.count(id)) profiles.at(id)->save_control_no_save = true;
         profiles.erase(id);
         profilesIdOrder.removeAll(id);
     }
@@ -395,22 +396,42 @@ namespace NekoGui {
 
     bool ProfileManager::DeleteGroup(int gid) {
         QMutexLocker locker(&mutex);
-        if (groups.size() <= 1 || !groups.count(gid)) return false;
+        if (!groups.count(gid)) return false;
+        const auto removed = groups.at(gid);
+        if (groups.size() == 1 && removed->url.isEmpty()) return false;
         const auto active = GetProfile(dataStore->started_id);
         if (active && active->gid == gid) return false;
         QList<int> toDelete;
         for (const auto &[id, profile]: profiles) {
             if (profile->gid == gid) toDelete += id; // map访问中，不能操作
         }
+        // The UI needs one tab, but the last subscription must be removable.
+        // Persist the empty local group before touching any subscribed profiles.
+        std::shared_ptr<Group> replacement;
+        if (groups.size() == 1) {
+            replacement = NewGroup();
+            replacement->name = QObject::tr("Default");
+            if (!AddGroup(replacement)) return false;
+        }
+        const auto rollbackReplacement = [&] {
+            if (replacement) DeleteGroup(replacement->id);
+            return false;
+        };
         for (const auto &id: toDelete) {
             DeleteProfile(id);
-            if (profiles.count(id)) return false;
+            if (profiles.count(id)) return rollbackReplacement();
         }
         const QString path = QStringLiteral("groups/%1.json").arg(gid);
-        if (QFileInfo::exists(path) && !QFile::remove(path)) return false;
+        if (QFileInfo::exists(path) && !QFile::remove(path)) return rollbackReplacement();
+        removed->save_control_no_save = true;
         groups.erase(gid);
         groupsIdOrder.removeAll(gid);
         groupsTabOrder.removeAll(gid);
+        if (dataStore->current_group == gid) {
+            dataStore->current_group = groupsTabOrder.first();
+            dataStore->Save();
+        }
+        SaveManager();
         return true;
     }
 

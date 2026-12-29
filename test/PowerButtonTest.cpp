@@ -142,6 +142,14 @@ int main(int argc, char **argv) {
     is(QStringLiteral("новую группу можно открыть сразу"), groups->currentIndex() == 1);
     auto *manageGroups = shell.findChild<QPushButton *>("grManageServerGroups");
     auto *removeServers = shell.findChild<QPushButton *>("grRemoveServers");
+    auto *removeFeed = shell.findChild<QPushButton *>("grRemoveSubscription");
+    int feedClicks = 0;
+    QObject::connect(&shell, &GreenRhythm::MainShell::removeSubscriptionRequested, [&] { ++feedClicks; });
+    is(QStringLiteral("локальную группу нельзя принять за подписку"), removeFeed && !removeFeed->isVisible());
+    shell.setSubscriptionRemovalVisible(true);
+    removeFeed->click();
+    is(QStringLiteral("подписку можно удалить даже без выделенных серверов"), removeFeed->isVisible() && feedClicks == 1);
+    shell.setSubscriptionRemovalVisible(false);
     int managementClicks = 0, removalClicks = 0;
     QObject::connect(&shell, &GreenRhythm::MainShell::manageServerGroupsRequested, [&] { ++managementClicks; });
     QObject::connect(&shell, &GreenRhythm::MainShell::removeSelectedServersRequested, [&] { ++removalClicks; });
