@@ -775,6 +775,12 @@ namespace NekoGui {
                                                &status->result->error)) return;
         GreenRhythm::LocalDns::addHostsToDns(dns, localHosts);
         status->result->coreConfig.insert("dns", dns);
+        // Opt in only for generated configs. Exported sing-box JSON and custom
+        // DNS objects must never acquire an implicit local resolver.
+        if (!status->forExport && !dataStore->routing->use_dns_object
+            && dataStore->routing->direct_dns_fallback
+            && Routing::supportsLocalFallback(dataStore->routing->direct_dns, dataStore->core_box_underlying_dns))
+            status->result->coreConfig.insert("direct_dns_fallback", true);
 
         // Routing
 

@@ -182,9 +182,7 @@ For sing-box, it sets inbound.domain_strategy</string>
           <item row="1" column="0">
            <widget class="QLabel" name="label_8">
             <property name="toolTip">
-             <string>This is especially important and it is recommended to use the default value of &quot;localhost&quot;.
-If the default value does not work, try changing it to &quot;223.5.5.5&quot;.
-For more information, see the document &quot;Configuration/DNS&quot;.</string>
+             <string>Этот DNS используется для прямых запросов, в том числе для поиска адреса VPN-сервера.</string>
             </property>
             <property name="text">
              <string>Direct DNS</string>
@@ -385,32 +383,38 @@ For more information, see the document &quot;Configuration/DNS&quot;.</string>
             </item>
            </layout>
           </item>
-          <item>
+          <item row="3" column="0" colspan="3">
+           <widget class="QCheckBox" name="direct_dns_fallback">
+            <property name="text"><string>Если 1.1.1.1 не отвечает, использовать локальный DNS для прямых запросов</string></property>
+            <property name="toolTip"><string>Для стандартного DNS через HTTPS. Локальная сеть может видеть имена из прямых запросов. Через 30 секунд GreenRhythm снова попробует 1.1.1.1. DNS через VPN не меняется.</string></property>
+           </widget>
+          </item>
+          <item row="4" column="0" colspan="3">
            <widget class="QLabel" name="local_dns_domains_label">
             <property name="text">
              <string>DNS-домены локальной сети и рабочего VPN</string>
             </property>
            </widget>
           </item>
-          <item>
+          <item row="5" column="0" colspan="3">
            <widget class="QPlainTextEdit" name="local_dns_domains">
             <property name="maximumHeight"><number>90</number></property>
             <property name="placeholderText"><string>По одному домену на строку, например corp.example</string></property>
             <property name="toolTip"><string>Эти домены и их поддомены разрешаются через указанный ниже DNS-сервер. Остальные DNS-правила сохраняются.</string></property>
            </widget>
           </item>
-          <item>
+          <item row="6" column="0" colspan="3">
            <widget class="QLineEdit" name="local_dns_server">
             <property name="placeholderText"><string>IP DNS-сервера рабочего VPN, например 10.0.0.53</string></property>
             <property name="toolTip"><string>Адрес DNS из настроек рабочего VPN или локальной сети. Подключение к нему следует маршруту Windows.</string></property>
            </widget>
           </item>
-          <item>
+          <item row="7" column="0" colspan="3">
            <widget class="QLabel" name="local_dns_hosts_label">
             <property name="text"><string>Фиксированные адреса внутренних сайтов (необязательно)</string></property>
            </widget>
           </item>
-          <item>
+          <item row="8" column="0" colspan="3">
            <widget class="QPlainTextEdit" name="local_dns_hosts">
             <property name="maximumHeight"><number>70</number></property>
             <property name="placeholderText"><string>10.0.0.10 server.corp.example</string></property>

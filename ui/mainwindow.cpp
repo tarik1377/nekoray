@@ -50,7 +50,10 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
     };
     connect(NekoGui_sub::groupUpdater, &NekoGui_sub::GroupUpdater::subscriptionImportFinished,
             this, [this](int gid) {
-        if (gid >= 0) refresh_groups(gid);
+        if (gid >= 0) {
+            if (shell) shell->clearServerSearch();
+            refresh_groups(gid);
+        }
     });
     connect(NekoGui_sub::groupUpdater, &NekoGui_sub::GroupUpdater::serverOperationStatusChanged,
             this, [this](const QString &message, bool warning) {
@@ -689,6 +692,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
             shell->showPage(0);
         });
         connect(shell, &GreenRhythm::MainShell::pasteRequested, this, &MainWindow::on_menu_add_from_clipboard_triggered);
+        connect(shell, &GreenRhythm::MainShell::importSearchLinkRequested, this, [](const QString &link) {
+            NekoGui_sub::groupUpdater->AsyncUpdate(link);
+        });
         connect(shell, &GreenRhythm::MainShell::scanRequested, this, &MainWindow::on_menu_scan_qr_triggered);
         connect(shell, &GreenRhythm::MainShell::testServersRequested, ui->menu_url_test, &QAction::trigger);
         connect(shell, &GreenRhythm::MainShell::serverSearchChanged, ui->search, &QLineEdit::setText);
@@ -2470,6 +2476,7 @@ void MainWindow::on_menu_add_from_input_triggered() {
 
 void MainWindow::on_menu_add_from_clipboard_triggered() {
     auto clipboard = QApplication::clipboard()->text();
+    if (shell && !clipboard.trimmed().isEmpty()) shell->clearServerSearch();
     NekoGui_sub::groupUpdater->AsyncUpdate(clipboard);
 }
 

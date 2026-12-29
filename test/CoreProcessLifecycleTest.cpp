@@ -203,8 +203,14 @@ int main(int argc, char **argv) {
     }
     {
         NekoGui_sys::CoreProcess core(QCoreApplication::applicationFilePath(), {"--fixture-crash"});
-        core.Start(); spin(120);
-        check("a synthetic core crash is observed", coreCrashed >= 1 && core.state() == QProcess::NotRunning);
+        const int beforeCrash = coreCrashed;
+        core.Start();
+        // A loaded macOS runner can take longer than 120 ms just to spawn
+        // the child. Stop waiting as soon as this generation's exit arrives.
+        QElapsedTimer deadline;
+        deadline.start();
+        while (coreCrashed == beforeCrash && deadline.elapsed() < 3000) spin(5);
+        check("a synthetic core crash is observed", coreCrashed == beforeCrash + 1 && core.state() == QProcess::NotRunning);
         const auto oldGeneration = core.generation();
         core.arguments = {"--fixture-partial"};
         core.Restart(); spin(150);

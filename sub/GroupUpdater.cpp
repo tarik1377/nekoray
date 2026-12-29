@@ -535,7 +535,21 @@ namespace NekoGui_sub {
             refreshSubscription(str, _sub_gid, finish, false);
             return;
         }
-        const auto content = NormalizeImport(str);
+        auto content = NormalizeImport(str);
+        // A link copied from formatted chat text may have Markdown delimiters.
+        // Only unwrap complete, standalone links; never extract URLs from prose.
+        if (content.contains("://") && !content.contains("proxies:")) {
+            auto lines = content.split('\n');
+            for (auto &line : lines) {
+                const auto text = NormalizeImport(line);
+                if ((text.startsWith('`') && text.endsWith('`')) ||
+                    (text.startsWith('<') && text.endsWith('>'))) {
+                    const auto link = text.mid(1, text.size() - 2);
+                    if (isHttpImport(link) || link.startsWith("vless://", Qt::CaseInsensitive)) line = link;
+                }
+            }
+            content = lines.join('\n');
+        }
         if (content.isEmpty()) {
             emit serverOperationStatusChanged(QObject::tr("Вставьте ссылку подписки или сервера."), true);
             if (finish) finish();
@@ -558,7 +572,7 @@ namespace NekoGui_sub {
         }
         bool asURL = false;
         bool createNewGroup = false;
-        if (invalidLine && !urls.isEmpty() && linkScheme.match(content).hasMatch()) {
+        if (invalidLine && !urls.isEmpty() && !content.contains("proxies:")) {
             emit serverOperationStatusChanged(QObject::tr("Проверьте список ссылок. Укажите по одной полной ссылке на строку."), true);
             if (finish) finish();
             return;
@@ -576,7 +590,10 @@ namespace NekoGui_sub {
                 QObject::tr("Добавление ссылок"),
                 QObject::tr("Как добавить HTTP(S)-ссылки (%1)?").arg(urls.size()),
                 items, 0, false, &ok);
-            if (!ok) return;
+            if (!ok) {
+                if (finish) finish();
+                return;
+            }
             asURL = choice != items.at(2);
             createNewGroup = choice == items.at(1);
         }
@@ -693,8 +710,8 @@ namespace NekoGui_sub {
                 return {-1, 0, QObject::tr("Некорректный адрес подписки. Проверьте ссылку.")};
             MW_show_log(QObject::tr("Запрашиваю подписку %1").arg(url.host()));
             auto response = NetworkRequestHelper::HttpGet(url);
-            // Retry only a saved feed, using the same URL and proxy policy. Never
-            // replace a profile or fall back to a different origin on a timeout.
+            // Pasted and saved feeds share one bounded retry. Never send a
+            // subscription token to another origin or bypass the user's proxy.
             const auto transient = [](const NekoHTTPResponse &r) {
                 return r.status == 502 || r.status == 503 || r.status == 504 ||
                     ((r.status == 0 || r.status == 200) && (r.networkError == QNetworkReply::TimeoutError ||
@@ -704,18 +721,24 @@ namespace NekoGui_sub {
                         r.networkError == QNetworkReply::ConnectionRefusedError ||
                         r.networkError == QNetworkReply::RemoteHostClosedError));
             };
-            if (refresh && transient(response) && !response.error.isEmpty()) {
-                {
+            if (transient(response) && !response.error.isEmpty()) {
+                if (!newGroup) {
                     QMutexLocker locker(&manager->mutex);
                     if (!group || manager->GetGroup(group->id) != group || group->archive)
                         return {-1, 0, missingGroup};
                     if (group->url != originalUrl) return {-1, 0, changedSubscription};
                 }
                 MW_show_log(QObject::tr("Повторный запрос подписки %1").arg(url.host()));
+                if (!refresh)
+                    emit serverOperationStatusChanged(QObject::tr("%1 — повторяю загрузку подписки…").arg(url.host()), false);
                 response = NetworkRequestHelper::HttpGet(url);
             }
             if (!response.error.isEmpty()) {
-                const auto error = QObject::tr("%1 — %2").arg(url.host(), subscriptionProblem(response));
+                const auto endpoint = url.adjusted(QUrl::RemoveUserInfo).authority();
+                auto error = QObject::tr("%1 — %2").arg(endpoint, subscriptionProblem(response));
+                if (!refresh && (response.networkError == QNetworkReply::TimeoutError ||
+                                 response.networkError == QNetworkReply::OperationCanceledError))
+                    error += QObject::tr(" Проверьте ссылку в браузере или вставьте строки vless:// из подписки.");
                 MW_show_log(error);
                 reportFailure(transient(response));
                 return {-1, 0, error};

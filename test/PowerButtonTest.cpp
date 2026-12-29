@@ -169,6 +169,18 @@ int main(int argc, char **argv) {
     QObject::connect(&shell, &GreenRhythm::MainShell::serverSearchChanged, [&query](const QString &text) { query = text; });
     search->setText(QStringLiteral("Berlin"));
     is(QStringLiteral("видимый поиск передаёт запрос"), search->isVisible() && query == QStringLiteral("Berlin"));
+    QString importLink;
+    QObject::connect(&shell, &GreenRhythm::MainShell::importSearchLinkRequested,
+                     [&importLink](const QString &link) { importLink = link; });
+    const QString url = QStringLiteral("https://example.org:3213/sub/test");
+    search->setText(url);
+    is(QStringLiteral("ссылка не скрывает серверы и не загружается при вводе"), query.isEmpty() && importLink.isEmpty());
+    search->returnPressed();
+    is(QStringLiteral("Enter передаёт ссылку в импорт и очищает поиск"), importLink == url && search->text().isEmpty());
+    int pasteRequests = 0;
+    QObject::connect(&shell, &GreenRhythm::MainShell::pasteRequested, [&] { ++pasteRequests; });
+    if (auto *button = shell.findChild<QPushButton *>("grPasteServers")) button->click();
+    is(QStringLiteral("кнопка Вставить запрашивает один импорт"), pasteRequests == 1);
     shell.showPage(0);
     shell.setServers({{42, QStringLiteral("Berlin"), QStringLiteral("32 ms"), 1, QStringLiteral("Orsana"), QStringLiteral("berlin.example:443")},
                       {43, QStringLiteral("Paris"), QString(), 2, QStringLiteral("Резерв"), QStringLiteral("paris.example:443")}}, -1);

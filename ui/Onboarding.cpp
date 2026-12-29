@@ -131,7 +131,11 @@ void MainWindow::build_onboarding_panel() {
     auto *pasteBtn = new QPushButton(tr("Вставить из буфера"), card);
     connect(pasteBtn, &QPushButton::clicked, this, [=] {
         const auto clip = QApplication::clipboard()->text().trimmed();
-        if (clip.isEmpty()) return;
+        if (clip.isEmpty()) {
+            NekoGui_sub::groupUpdater->AsyncUpdate(clip);
+            return;
+        }
+        if (shell) shell->clearServerSearch();
         import_link_offer_connect(clip);
     });
     rowB->addWidget(pasteBtn);

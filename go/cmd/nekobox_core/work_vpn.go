@@ -14,25 +14,24 @@ import (
 
 const workVPNOutboundTag = "greenrhythm-work-vpn"
 
-// A core-only opt-in applies equally to app and standalone run configs. The
-// legacy transformer, GUI and persistent config schema need no service names.
-func extractWorkVPNOption(content []byte) ([]byte, bool, error) {
+// Strip GreenRhythm-only flags before sing-box's strict option parser.
+func extractCoreFlag(content []byte, key string) ([]byte, bool, error) {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(content, &object); err != nil {
 		return nil, false, err
 	}
-	value, exists := object["windows_work_vpn"]
+	value, exists := object[key]
 	if !exists {
 		return content, false, nil
 	}
 	var enabled bool
 	if string(value) == "null" {
-		return nil, false, fmt.Errorf("windows_work_vpn must be a boolean")
+		return nil, false, fmt.Errorf("%s must be a boolean", key)
 	}
 	if err := json.Unmarshal(value, &enabled); err != nil {
-		return nil, false, fmt.Errorf("windows_work_vpn must be a boolean: %w", err)
+		return nil, false, fmt.Errorf("%s must be a boolean: %w", key, err)
 	}
-	delete(object, "windows_work_vpn")
+	delete(object, key)
 	result, err := json.Marshal(object)
 	return result, enabled, err
 }
