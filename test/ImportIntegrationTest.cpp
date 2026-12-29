@@ -1035,6 +1035,43 @@ int main(int argc, char **argv) {
         const auto server = NekoGui::ProfileManager::NewProxyEntity("vless");
         check(server->TrojanVLESSBean()->TryParseLink(fixture("old")) &&
               manager->AddProfile(server, subscription->id), "last subscription fixture");
+        subscription->url = url;
+        const auto originalInterval = NekoGui::dataStore->sub_auto_update;
+        const int beforeAuto = requests;
+        NekoGui::dataStore->sub_auto_update = -120;
+        UI_update_due_subscriptions();
+        NekoGui::dataStore->sub_auto_update = 120;
+        subscription->skip_auto_update = true;
+        UI_update_due_subscriptions();
+        subscription->skip_auto_update = false;
+        subscription->sub_last_update = QDateTime::currentSecsSinceEpoch();
+        UI_update_due_subscriptions();
+        check(requests == beforeAuto, "disabled, excluded and fresh subscriptions skip auto-refresh");
+        const auto tick = [&] {
+            QEventLoop loop;
+            QObject::connect(NekoGui_sub::groupUpdater, &NekoGui_sub::GroupUpdater::asyncUpdateCallback,
+                             &loop, [&](int gid) { if (gid == subscription->id) loop.quit(); });
+            QTimer::singleShot(6000, &loop, &QEventLoop::quit);
+            UI_update_due_subscriptions();
+            loop.exec();
+            QCoreApplication::processEvents();
+        };
+        subscription->sub_last_update = QDateTime::currentSecsSinceEpoch() - 7201;
+        transientFailures = 2;
+        status = 200;
+        body = fixture("automatically-recovered").toUtf8().toBase64();
+        tick();
+        check(requests == beforeAuto + 2 && subscription->auto_retry_minutes == 1 &&
+              subscription->auto_retry_after > QDateTime::currentSecsSinceEpoch() &&
+              manager->GetProfile(server->id) == server, "temporary outage schedules early retry and keeps server");
+        UI_update_due_subscriptions();
+        check(requests == beforeAuto + 2, "backoff prevents rapid retries");
+        subscription->auto_retry_after = 0;
+        tick();
+        check(requests == beforeAuto + 3 && subscription->auto_retry_minutes == 0 &&
+              subscription->last_update_outcome == 1 && subscription->Profiles().size() == 2,
+              "due retry applies new subscription without a manual update");
+        NekoGui::dataStore->sub_auto_update = originalInterval;
         NekoGui::dataStore->started_id = server->id;
         check(!manager->DeleteGroup(subscription->id) && manager->groups.size() == 1 &&
               QFileInfo::exists(server->fn), "connected last subscription protected");

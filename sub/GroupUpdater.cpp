@@ -4,6 +4,7 @@
 #include "main/HTTPRequestHelper.hpp"
 
 #include "GroupUpdater.hpp"
+#include "ui/SubscriptionSchedule.hpp"
 
 #include <algorithm>
 #include <QApplication>
@@ -671,11 +672,16 @@ namespace NekoGui_sub {
         if (refresh && !originalUrl.isEmpty() && originalUrl != source) return {-1, 0, changedSubscription};
         static std::atomic<quint64> nextRequest{0};
         const quint64 request = subscription ? ++nextRequest : 0;
-        const auto reportFailure = [&] {
+        const auto reportFailure = [&](bool transient = false) {
             QMutexLocker locker(&manager->mutex);
             if (subscription && !newGroup && group && manager->GetGroup(group->id) == group
                 && group->url == source && group->last_subscription_request <= request) {
                 group->last_update_outcome = 2;
+                group->auto_retry_minutes = transient
+                    ? std::clamp(group->auto_retry_minutes * 2, 1, 15) : 0;
+                const int wait = transient ? group->auto_retry_minutes
+                    : std::max(30, NekoGui::dataStore->sub_auto_update);
+                group->auto_retry_after = QDateTime::currentSecsSinceEpoch() + qint64(wait) * 60;
             }
         };
 
@@ -689,11 +695,16 @@ namespace NekoGui_sub {
             auto response = NetworkRequestHelper::HttpGet(url);
             // Retry only a saved feed, using the same URL and proxy policy. Never
             // replace a profile or fall back to a different origin on a timeout.
-            const bool transient = response.status == 502 || response.status == 503 || response.status == 504 ||
-                (response.status == 0 && (response.networkError == QNetworkReply::TimeoutError ||
-                    response.networkError == QNetworkReply::OperationCanceledError ||
-                    response.networkError == QNetworkReply::RemoteHostClosedError));
-            if (refresh && transient && !response.error.isEmpty()) {
+            const auto transient = [](const NekoHTTPResponse &r) {
+                return r.status == 502 || r.status == 503 || r.status == 504 ||
+                    ((r.status == 0 || r.status == 200) && (r.networkError == QNetworkReply::TimeoutError ||
+                        r.networkError == QNetworkReply::OperationCanceledError ||
+                        r.networkError == QNetworkReply::HostNotFoundError ||
+                        r.networkError == QNetworkReply::TemporaryNetworkFailureError ||
+                        r.networkError == QNetworkReply::ConnectionRefusedError ||
+                        r.networkError == QNetworkReply::RemoteHostClosedError));
+            };
+            if (refresh && transient(response) && !response.error.isEmpty()) {
                 {
                     QMutexLocker locker(&manager->mutex);
                     if (!group || manager->GetGroup(group->id) != group || group->archive)
@@ -706,7 +717,7 @@ namespace NekoGui_sub {
             if (!response.error.isEmpty()) {
                 const auto error = QObject::tr("%1 — %2").arg(url.host(), subscriptionProblem(response));
                 MW_show_log(error);
-                reportFailure();
+                reportFailure(transient(response));
                 return {-1, 0, error};
             }
             content = response.data;
@@ -927,6 +938,8 @@ namespace NekoGui_sub {
         }
         group->last_subscription_request = request;
         group->last_update_outcome = 1;
+        group->auto_retry_after = 0;
+        group->auto_retry_minutes = 0;
         MW_show_log(QObject::tr("Подписка %1 обновлена (+%2 / −%3 профилей).")
                     .arg(group->name).arg(added.size()).arg(removed));
         MW_dialog_message("SubUpdater", "finish-dingyue");
@@ -935,28 +948,41 @@ namespace NekoGui_sub {
 
 } // namespace NekoGui_sub
 
-bool UI_update_all_groups_Updating = false;
+static bool updatingSubscriptions = false;
 
 static void serialUpdateSubscription(const QList<int> &groupsTabOrder, int order, bool onlyAllowed, qint64 cutoff) {
+    auto *manager = NekoGui::profileManager;
+    QMutexLocker locker(&manager->mutex);
     while (order < groupsTabOrder.size()) {
-        const auto group = NekoGui::profileManager->GetGroup(groupsTabOrder[order++]);
-        if (!group || group->url.isEmpty() || group->archive || (onlyAllowed && group->skip_auto_update) ||
+        const auto group = manager->GetGroup(groupsTabOrder[order++]);
+        if (!group || group->url.isEmpty() || group->archive ||
+            (onlyAllowed && (group->skip_auto_update || group->auto_retry_after > QDateTime::currentSecsSinceEpoch() ||
+                             !GreenRhythm::SubscriptionSchedule::isOn(NekoGui::dataStore->sub_auto_update))) ||
             (cutoff > 0 && group->sub_last_update > cutoff)) continue;
-        UI_update_all_groups_Updating = true;
+        updatingSubscriptions = true;
         NekoGui_sub::groupUpdater->AsyncUpdate(group->url, group->id, [=] {
-            serialUpdateSubscription(groupsTabOrder, order, onlyAllowed, cutoff);
+            QMetaObject::invokeMethod(NekoGui_sub::groupUpdater, [=] {
+                serialUpdateSubscription(groupsTabOrder, order, onlyAllowed, cutoff);
+            }, Qt::QueuedConnection);
         });
         return;
     }
-    UI_update_all_groups_Updating = false;
+    updatingSubscriptions = false;
 }
 
 void UI_update_all_groups(bool onlyAllowed, qint64 cutoff) {
-    if (UI_update_all_groups_Updating) {
+    if (updatingSubscriptions) {
         MW_show_log("The last subscription update has not exited.");
         return;
     }
 
-    auto groupsTabOrder = NekoGui::profileManager->groupsTabOrder;
+    QMutexLocker locker(&NekoGui::profileManager->mutex);
+    const auto groupsTabOrder = NekoGui::profileManager->groupsTabOrder;
     serialUpdateSubscription(groupsTabOrder, 0, onlyAllowed, cutoff);
+}
+
+void UI_update_due_subscriptions() {
+    const int minutes = NekoGui::dataStore->sub_auto_update;
+    if (!GreenRhythm::SubscriptionSchedule::isOn(minutes)) return;
+    UI_update_all_groups(true, QDateTime::currentSecsSinceEpoch() - qint64(minutes) * 60);
 }

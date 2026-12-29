@@ -1148,18 +1148,15 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
         MW_show_log(tr("В «Маршрутах» можно просмотреть стандартные правила версии %1. Текущие правила сохранены.")
             .arg(GreenRhythm::RouteDefaultsPolicy::Revision));
 
-    TM_auto_update_subsctiption = new QTimer;
+    TM_auto_update_subsctiption = new QTimer(this);
     TM_auto_update_subsctiption_Reset_Minute = [&](int m) {
         TM_auto_update_subsctiption->stop();
-        if (m >= 30) TM_auto_update_subsctiption->start(m * 60 * 1000);
+        // Check due dates locally. Opening settings must not postpone an overdue feed.
+        if (GreenRhythm::SubscriptionSchedule::isOn(m)) TM_auto_update_subsctiption->start(60000);
     };
-    connect(TM_auto_update_subsctiption, &QTimer::timeout, this, [&] { UI_update_all_groups(true); });
+    connect(TM_auto_update_subsctiption, &QTimer::timeout, this, &UI_update_due_subscriptions);
     TM_auto_update_subsctiption_Reset_Minute(NekoGui::dataStore->sub_auto_update);
-    QTimer::singleShot(15000, this, [] {
-        const auto minutes = NekoGui::dataStore->sub_auto_update;
-        if (GreenRhythm::SubscriptionSchedule::isOn(minutes))
-            UI_update_all_groups(true, QDateTime::currentSecsSinceEpoch() - qint64(minutes) * 60);
-    });
+    QTimer::singleShot(15000, this, &UI_update_due_subscriptions);
     // Страница «Настройки» — после миграции интервала выше: иначе первый запуск
     // после обновления показал бы прежнее число.
     refresh_app_options();
