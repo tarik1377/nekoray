@@ -511,6 +511,7 @@ namespace NekoGui {
         _add(new configItem("remote_dns_strategy", &this->remote_dns_strategy, itemType::string));
         _add(new configItem("direct_dns", &this->direct_dns, itemType::string));
         _add(new configItem("direct_dns_strategy", &this->direct_dns_strategy, itemType::string));
+        _add(new configItem("direct_dns_fallback", &this->direct_dns_fallback, itemType::boolean));
         _add(new configItem("local_dns_domains", &this->local_dns_domains, itemType::string));
         _add(new configItem("local_dns_server", &this->local_dns_server, itemType::string));
         _add(new configItem("local_dns_hosts", &this->local_dns_hosts, itemType::string));

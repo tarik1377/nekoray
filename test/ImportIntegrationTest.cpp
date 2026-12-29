@@ -529,6 +529,21 @@ int main(int argc, char **argv) {
         return -1;
     };
     const auto buildCurrent = [&]() { return NekoGui::BuildConfig(NekoGui::profileManager->GetProfile(firstId), false, false); };
+    check(defaultConfig->coreConfig.value("direct_dns_fallback").toBool(), "standard direct DNS enables local recovery");
+    auto &dnsRoute = *NekoGui::dataStore->routing;
+    dnsRoute.direct_dns_fallback = false;
+    check(!buildCurrent()->coreConfig.contains("direct_dns_fallback")
+          && dnsRoute.ToJson().value("direct_dns_fallback").isBool()
+          && !dnsRoute.ToJson().value("direct_dns_fallback").toBool(), "strict DNS preference persists and disables recovery");
+    dnsRoute.direct_dns_fallback = true;
+    dnsRoute.direct_dns = "https://8.8.8.8/dns-query";
+    check(!buildCurrent()->coreConfig.contains("direct_dns_fallback"), "custom direct DNS preserves its own policy");
+    dnsRoute.direct_dns = "https://1.1.1.1/dns-query";
+    dnsRoute.use_dns_object = true;
+    dnsRoute.dns_object = "{}";
+    check(!buildCurrent()->coreConfig.contains("direct_dns_fallback"), "custom DNS object has no implicit local fallback");
+    dnsRoute.use_dns_object = false;
+    dnsRoute.dns_object.clear();
     const auto standardProcessProxy = GreenRhythm::RuRoutingPolicy::standardProcessProxyRule();
     const auto originalChoice = NekoGui::dataStore->routing_defaults_choice;
     NekoGui::dataStore->routing_defaults_choice.clear();

@@ -23,7 +23,7 @@ func TestWorkVPNOptInExtraction(t *testing.T) {
 		{`{"route":{}}`, false, false}, {`{"windows_work_vpn":false}`, false, false}, {`{"windows_work_vpn":true,"dns":{"final":"original"}}`, true, false},
 		{`{"windows_work_vpn":"true"}`, false, true}, {`{"windows_work_vpn":null}`, false, true},
 	} {
-		result, enabled, err := extractWorkVPNOption([]byte(tc.raw))
+		result, enabled, err := extractCoreFlag([]byte(tc.raw), "windows_work_vpn")
 		if (err != nil) != tc.invalid || enabled != tc.enabled {
 			t.Fatalf("%s: enabled=%v err=%v", tc.raw, enabled, err)
 		}

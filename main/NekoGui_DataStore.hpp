@@ -20,6 +20,11 @@ namespace NekoGui {
         QString remote_dns_strategy = "ipv4_only";
         QString direct_dns = "https://1.1.1.1/dns-query";
         QString direct_dns_strategy = "ipv4_only";
+        bool direct_dns_fallback = true;
+        static bool supportsLocalFallback(const QString &direct, const QString &underlying) {
+            return direct == QStringLiteral("https://1.1.1.1/dns-query")
+                && (underlying.isEmpty() || underlying == QStringLiteral("local"));
+        }
         QString local_dns_domains;
         QString local_dns_server;
         QString local_dns_hosts;

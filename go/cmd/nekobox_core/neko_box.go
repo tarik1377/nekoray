@@ -64,7 +64,11 @@ func nekoCreateChecked(configJSON []byte, lookup tunGatewayLookup, startup *tunS
 	} else {
 		configJSON = transformed
 	}
-	configJSON, workVPNEnabled, err := extractWorkVPNOption(configJSON)
+	configJSON, workVPNEnabled, err := extractCoreFlag(configJSON, "windows_work_vpn")
+	if err != nil {
+		return nil, nil, err
+	}
+	configJSON, directFallback, err := extractCoreFlag(configJSON, "direct_dns_fallback")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -93,6 +97,9 @@ func nekoCreateChecked(configJSON []byte, lookup tunGatewayLookup, startup *tunS
 	if err != nil {
 		cancel()
 		return nil, nil, err
+	}
+	if directFallback {
+		enableDirectDNSFallback(ctx, options.DNS)
 	}
 	if workVPNEnabled {
 		if err := configureWorkVPN(ctx, &options); err != nil {

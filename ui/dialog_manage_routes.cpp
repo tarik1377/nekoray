@@ -38,6 +38,12 @@ DialogManageRoutes::DialogManageRoutes(QWidget *parent) : QDialog(parent), ui(ne
     dnsHelpDocumentUrl = "https://sing-box.sagernet.org/configuration/dns/";
     //
     ui->direct_dns_strategy->addItems(qsValue);
+    const auto refreshFallback = [this](const QString &address) {
+        ui->direct_dns_fallback->setEnabled(NekoGui::Routing::supportsLocalFallback(
+            address, NekoGui::dataStore->core_box_underlying_dns));
+    };
+    connect(ui->direct_dns, &QComboBox::currentTextChanged, this, refreshFallback);
+    refreshFallback(ui->direct_dns->currentText());
     ui->remote_dns_strategy->addItems(qsValue);
     //
     D_C_LOAD_STRING(custom_route_global)
@@ -188,6 +194,7 @@ void DialogManageRoutes::UpdateDisplayRouting(NekoGui::Routing *conf, bool qv) {
     ui->remote_dns->setCurrentText(conf->remote_dns);
     ui->remote_dns_strategy->setCurrentText(conf->remote_dns_strategy);
     ui->direct_dns->setCurrentText(conf->direct_dns);
+    ui->direct_dns_fallback->setChecked(conf->direct_dns_fallback);
     ui->direct_dns_strategy->setCurrentText(conf->direct_dns_strategy);
     ui->local_dns_domains->setPlainText(conf->local_dns_domains);
     ui->local_dns_server->setText(conf->local_dns_server);
@@ -336,6 +343,7 @@ void DialogManageRoutes::SaveDisplayRouting(NekoGui::Routing *conf) {
     conf->remote_dns = ui->remote_dns->currentText();
     conf->remote_dns_strategy = ui->remote_dns_strategy->currentText();
     conf->direct_dns = ui->direct_dns->currentText();
+    conf->direct_dns_fallback = ui->direct_dns_fallback->isChecked();
     conf->direct_dns_strategy = ui->direct_dns_strategy->currentText();
     conf->local_dns_domains = ui->local_dns_domains->toPlainText();
     conf->local_dns_server = ui->local_dns_server->text();

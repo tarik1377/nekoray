@@ -14,6 +14,7 @@ inline QJsonObject completeSnapshot(const NekoGui::Routing &route) {
             {"def_outbound", route.def_outbound}, {"custom", route.custom},
             {"remote_dns", route.remote_dns}, {"remote_dns_strategy", route.remote_dns_strategy},
             {"direct_dns", route.direct_dns}, {"direct_dns_strategy", route.direct_dns_strategy},
+            {"direct_dns_fallback", route.direct_dns_fallback},
             {"local_dns_domains", route.local_dns_domains}, {"local_dns_server", route.local_dns_server},
             {"local_dns_hosts", route.local_dns_hosts}, {"dns_routing", route.dns_routing},
             {"use_dns_object", route.use_dns_object}, {"dns_object", route.dns_object},
