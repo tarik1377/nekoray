@@ -686,7 +686,23 @@ namespace NekoGui_sub {
             if (!url.isValid() || url.host().isEmpty())
                 return {-1, 0, QObject::tr("Некорректный адрес подписки. Проверьте ссылку.")};
             MW_show_log(QObject::tr("Запрашиваю подписку %1").arg(url.host()));
-            const auto response = NetworkRequestHelper::HttpGet(url);
+            auto response = NetworkRequestHelper::HttpGet(url);
+            // Retry only a saved feed, using the same URL and proxy policy. Never
+            // replace a profile or fall back to a different origin on a timeout.
+            const bool transient = response.status == 502 || response.status == 503 || response.status == 504 ||
+                (response.status == 0 && (response.networkError == QNetworkReply::TimeoutError ||
+                    response.networkError == QNetworkReply::OperationCanceledError ||
+                    response.networkError == QNetworkReply::RemoteHostClosedError));
+            if (refresh && transient && !response.error.isEmpty()) {
+                {
+                    QMutexLocker locker(&manager->mutex);
+                    if (!group || manager->GetGroup(group->id) != group || group->archive)
+                        return {-1, 0, missingGroup};
+                    if (group->url != originalUrl) return {-1, 0, changedSubscription};
+                }
+                MW_show_log(QObject::tr("Повторный запрос подписки %1").arg(url.host()));
+                response = NetworkRequestHelper::HttpGet(url);
+            }
             if (!response.error.isEmpty()) {
                 const auto error = QObject::tr("%1 — %2").arg(url.host(), subscriptionProblem(response));
                 MW_show_log(error);

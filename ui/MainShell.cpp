@@ -849,7 +849,7 @@ namespace GreenRhythm {
             manage->setObjectName("grManageServerGroups");
             manage->setToolTip(tr("Управление группами и подписками"));
             actions->addWidget(manage);
-            removeServers = action(tr("Удалить"), "gr-trash", &MainShell::removeSelectedServersRequested);
+            removeServers = action(tr("Удалить серверы"), "gr-trash", &MainShell::removeSelectedServersRequested);
             removeServers->setObjectName("grRemoveServers");
             setServerRemovalEnabled(false);
             actions->addWidget(removeServers);
@@ -859,6 +859,10 @@ namespace GreenRhythm {
             searchResult = muted(page, QString(), 0.9);
             searchResult->setWordWrap(true);
             details->addWidget(searchResult, 1);
+            removeSubscription = action(tr("Удалить подписку"), "gr-trash", &MainShell::removeSubscriptionRequested);
+            removeSubscription->setObjectName("grRemoveSubscription");
+            removeSubscription->hide();
+            details->addWidget(removeSubscription);
             auto compactAction = [&](const QString &label, const QString &icon, auto signal) {
                 auto *button = action(label, icon, signal);
                 button->setText(QString());
@@ -1091,6 +1095,10 @@ namespace GreenRhythm {
         searchResult->setText(total == 0 ? tr("Серверов пока нет. Добавьте ссылку или вставьте её из буфера.") :
                               visible == 0 ? tr("Ничего не найдено. Попробуйте другое название или адрес.") :
                               tr("Показано %1 из %2").arg(visible).arg(total));
+    }
+
+    void MainShell::setSubscriptionRemovalVisible(bool visible) {
+        if (removeSubscription) removeSubscription->setVisible(visible);
     }
 
     void MainShell::setServerRemovalEnabled(bool enabled) {

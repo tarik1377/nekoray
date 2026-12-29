@@ -72,6 +72,7 @@ namespace GreenRhythm {
         void setServerImportStatus(const QString &message, bool warning);
         bool isServersPageVisible() const;
         void setServerRemovalEnabled(bool enabled);
+        void setSubscriptionRemovalVisible(bool visible);
 
         /**
          * Живые числа: сколько соединений идёт через VPN и сколько мимо.
@@ -294,6 +295,7 @@ namespace GreenRhythm {
         void addServerRequested();
         void manageServerGroupsRequested();
         void removeSelectedServersRequested();
+        void removeSubscriptionRequested();
         void pasteRequested();
         void chooseSelectedRequested();
         void scanRequested();
@@ -392,6 +394,7 @@ namespace GreenRhythm {
         bool updateAvailable = false;
         QLineEdit *serverSearch = nullptr;
         QPushButton *removeServers = nullptr;
+        QPushButton *removeSubscription = nullptr;
         QLabel *searchResult = nullptr;
         QLabel *serverImportStatus = nullptr;
         QLabel *modeSummary = nullptr;

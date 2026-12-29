@@ -317,13 +317,25 @@ int main(int argc, char **argv) {
     check(http.listen(QHostAddress::LocalHost), "local subscription fixture listens");
     QByteArray body = fixture("subscription").toUtf8().toBase64();
     int status = 200;
+    int requests = 0;
+    int transientFailures = 0;
+    bool stallNext = false;
     QObject::connect(&http, &QTcpServer::newConnection, &http, [&] {
         while (auto *s = http.nextPendingConnection()) {
             QObject::connect(s, &QTcpSocket::disconnected, s, &QObject::deleteLater);
             auto respond = [&, s] {
                 if (!s->bytesAvailable()) return;
                 const auto request = s->readAll();
-                const int responseCode = request.startsWith("GET /batch-missing?") ? 404 : status;
+                ++requests;
+                if (stallNext) {
+                    stallNext = false;
+                    return;
+                }
+                int responseCode = request.startsWith("GET /batch-missing?") ? 404 : status;
+                if (transientFailures > 0) {
+                    --transientFailures;
+                    responseCode = 502;
+                }
                 s->write("HTTP/1.1 " + QByteArray::number(responseCode) + " Result\r\nContent-Type: text/plain\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
                 s->disconnectFromHost();
             };
@@ -347,6 +359,21 @@ int main(int argc, char **argv) {
     NekoGui_sub::groupUpdater->Update(url, group->id, true);
     check(NekoGui::profileManager->GetProfile(firstId) != nullptr, "first unchanged profile keeps identity on refresh");
     const auto count = group->Profiles().size();
+    for (bool stall : {false, true}) {
+        const int before = requests;
+        transientFailures = stall ? 0 : 1;
+        stallNext = stall;
+        QEventLoop retry;
+        QObject::connect(NekoGui_sub::groupUpdater, &NekoGui_sub::GroupUpdater::asyncUpdateCallback,
+                         &retry, [&](int gid) { if (gid == group->id) retry.quit(); });
+        NekoGui_sub::groupUpdater->RefreshSubscription(url, group->id);
+        QTimer::singleShot(25000, &retry, &QEventLoop::quit);
+        retry.exec();
+        check(requests == before + 2 && group->Profiles().size() == count &&
+              NekoGui::profileManager->GetProfile(firstId) && group->last_update_outcome != 2,
+              stall ? "subscription timeout retries once and preserves saved profiles"
+                    : "transient HTTP failure retries once and preserves saved profiles");
+    }
     group->sub_last_update = 123;
     const auto stamp = group->sub_last_update;
     body = "<html>upstream maintenance</html>";
@@ -991,6 +1018,40 @@ int main(int argc, char **argv) {
                   "external TUN also preserves the System selection");
             write(output + "/built-external-tun.json", QJsonDocument(externalTun).toJson());
         }
+    }
+    {
+        QTemporaryDir removal;
+        const auto previous = QDir::currentPath();
+        if (!removal.isValid() || !QDir::setCurrent(removal.path())) return 1;
+        QDir().mkdir("groups");
+        QDir().mkdir("profiles");
+        auto *manager = NekoGui::profileManager;
+        manager->LoadManager();
+        const auto subscription = manager->GetGroup(manager->groupsTabOrder.first());
+        subscription->url = QStringLiteral("https://example.invalid/feed");
+        subscription->name = QStringLiteral("old feed");
+        subscription->Save();
+        NekoGui::dataStore->current_group = subscription->id;
+        const auto server = NekoGui::ProfileManager::NewProxyEntity("vless");
+        check(server->TrojanVLESSBean()->TryParseLink(fixture("old")) &&
+              manager->AddProfile(server, subscription->id), "last subscription fixture");
+        NekoGui::dataStore->started_id = server->id;
+        check(!manager->DeleteGroup(subscription->id) && manager->groups.size() == 1 &&
+              QFileInfo::exists(server->fn), "connected last subscription protected");
+        NekoGui::dataStore->started_id = -1;
+        check(manager->DeleteGroup(subscription->id) && manager->groups.size() == 1 &&
+              manager->CurrentGroup() && manager->CurrentGroup()->url.isEmpty() &&
+              manager->profiles.empty(), "last subscription replaced immediately by empty local tab");
+        check(!subscription->Save() && !server->Save() && !QFileInfo::exists(subscription->fn) &&
+              !QFileInfo::exists(server->fn), "stale callbacks cannot restore deleted files");
+        const auto empty = NekoGui::ProfileManager::NewGroup();
+        empty->url = QStringLiteral("https://example.invalid/empty");
+        check(manager->AddGroup(empty) && manager->DeleteGroup(empty->id), "empty subscription removed");
+        manager->LoadManager();
+        check(manager->groups.size() == 1 && manager->groupsTabOrder.size() == 1 &&
+              manager->CurrentGroup() && manager->CurrentGroup()->url.isEmpty() && manager->profiles.empty(),
+              "removed subscriptions stay gone after reload");
+        QDir::setCurrent(previous);
     }
     std::cout << checks << " checks, " << failures << " failures\n";
     return failures ? 1 : 0;

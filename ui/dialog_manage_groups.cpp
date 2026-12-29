@@ -26,14 +26,24 @@ DialogManageGroups::DialogManageGroups(QWidget *parent) : QDialog(parent), ui(ne
     ui->setupUi(this);
     GreenRhythm::polishDialog(this);
 
-    for (auto id: NekoGui::profileManager->groupsTabOrder) {
-        AddGroupToListIfExist(id)
-    }
+    reloadGroups();
 
     connect(ui->listWidget, &QListWidget::itemDoubleClicked, this, [=](QListWidgetItem *wI) {
         auto w = dynamic_cast<GroupItem *>(ui->listWidget->itemWidget(wI));
-        emit w->edit_clicked();
+        if (w) emit w->edit_clicked();
     });
+}
+
+void DialogManageGroups::reloadGroups() {
+    QMutexLocker locker(&NekoGui::profileManager->mutex);
+    for (int i = 0; i < ui->listWidget->count(); ++i) {
+        if (auto *w = qobject_cast<GroupItem *>(ui->listWidget->itemWidget(ui->listWidget->item(i))))
+            w->item = nullptr;
+    }
+    ui->listWidget->clear();
+    for (auto id: NekoGui::profileManager->groupsTabOrder) {
+        AddGroupToListIfExist(id)
+    }
 }
 
 DialogManageGroups::~DialogManageGroups() {
@@ -47,8 +57,11 @@ void DialogManageGroups::on_add_clicked() {
     dialog->deleteLater();
 
     if (ret == QDialog::Accepted) {
-        NekoGui::profileManager->AddGroup(ent);
-        AddGroupToListIfExist(ent->id);
+        if (!NekoGui::profileManager->AddGroup(ent)) {
+            QMessageBox::warning(this, tr("Группы"), tr("Не удалось сохранить группу."));
+            return;
+        }
+        reloadGroups();
         MW_dialog_message(Dialog_DialogManageGroups, "refresh-1");
     }
 }
