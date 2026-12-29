@@ -57,7 +57,8 @@ int importSubscriptionInteractively(const QString &url, QString *message = nullp
     });
     QObject::connect(NekoGui_sub::groupUpdater, &NekoGui_sub::GroupUpdater::serverOperationStatusChanged,
                      &loop, [&](const QString &text, bool isWarning) {
-        if (++events == 1) return; // progress
+        ++events;
+        if (groupId == -2) return; // initial progress and retry notices
         if (message) *message = text;
         if (warning) *warning = isWarning;
         loop.quit();
@@ -65,7 +66,7 @@ int importSubscriptionInteractively(const QString &url, QString *message = nullp
     QTimer::singleShot(0, &loop, [] {
         if (auto *dialog = qobject_cast<QInputDialog *>(QApplication::activeModalWidget())) dialog->accept();
     });
-    QTimer::singleShot(15000, &loop, &QEventLoop::quit);
+    QTimer::singleShot(25000, &loop, &QEventLoop::quit);
     NekoGui_sub::groupUpdater->AsyncUpdate(url);
     if (events < 2) loop.exec();
     return groupId;
@@ -404,15 +405,30 @@ int main(int argc, char **argv) {
         const auto secondUrl = url + "2";
         const auto firstBytes = read(NekoGui::profileManager->GetProfile(firstId)->fn);
         body = fixture("second-subscription").toUtf8().toBase64();
-        const auto second = NekoGui::profileManager->GetGroup(importSubscriptionInteractively(secondUrl));
+        stallNext = true;
+        const int beforePaste = requests;
+        const auto second = NekoGui::profileManager->GetGroup(importSubscriptionInteractively(
+            QString(QChar(0xfeff)) + "<" + secondUrl + ">\r\n"));
+        check(requests == beforePaste + 2 && second && second->url == secondUrl,
+              "first paste retries a stalled feed exactly once and stores the unwrapped URL");
         check(second && second != group && second->Profiles().size() == 1
               && second->url == secondUrl && group->url == url
               && read(NekoGui::profileManager->GetProfile(firstId)->fn) == firstBytes,
               "interactive second subscription reports its new group and preserves the first");
         status = 503;
-        check(importSubscriptionInteractively(url + "-failed") == -1,
+        const auto groupsBeforeError = NekoGui::profileManager->groups.size();
+        const int beforeError = requests;
+        check(importSubscriptionInteractively(url + "-failed") == -1 &&
+              requests == beforeError + 2 && NekoGui::profileManager->groups.size() == groupsBeforeError &&
+              read(NekoGui::profileManager->GetProfile(firstId)->fn) == firstBytes,
               "failed interactive import reports failure to the window");
         status = 200;
+        const int beforeMissing = requests;
+        const auto missing = QStringLiteral("http://127.0.0.1:%1/batch-missing?private=secret").arg(http.serverPort());
+        QString message;
+        check(importSubscriptionInteractively(missing, &message) == -1 && requests == beforeMissing + 1 &&
+              message.contains(QString::number(http.serverPort())) && !message.contains("secret"),
+              "paste reports port without token and never retries a 404");
         if (second && !second->Profiles().isEmpty()) {
             const auto old = second->Profiles().first();
             NekoGui::dataStore->started_id = old->id;

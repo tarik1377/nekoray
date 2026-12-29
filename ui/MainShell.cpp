@@ -832,9 +832,26 @@ namespace GreenRhythm {
         box->addWidget(h);
         if (serverPage) {
             serverSearch = new QLineEdit(page); serverSearch->setObjectName("grServerSearch");
-            serverSearch->setPlaceholderText(tr("Поиск по названию, адресу или протоколу"));
+            serverSearch->setPlaceholderText(tr("Поиск серверов или ссылка для импорта по Enter"));
             serverSearch->setAccessibleName(tr("Поиск серверов")); serverSearch->setMinimumHeight(38); serverSearch->setClearButtonEnabled(true);
-            connect(serverSearch, &QLineEdit::textChanged, this, &MainShell::serverSearchChanged); box->addWidget(serverSearch);
+            const auto isImportLink = [](const QString &text) {
+                const auto link = text.trimmed();
+                return link.startsWith("https://", Qt::CaseInsensitive) ||
+                       link.startsWith("http://", Qt::CaseInsensitive) ||
+                       link.startsWith("vless://", Qt::CaseInsensitive);
+            };
+            connect(serverSearch, &QLineEdit::textChanged, this, [this, isImportLink](const QString &text) {
+                // A pasted credential must not become a profile filter.
+                const bool link = isImportLink(text);
+                emit serverSearchChanged(link ? QString() : text);
+            });
+            connect(serverSearch, &QLineEdit::returnPressed, this, [this, isImportLink] {
+                const auto link = serverSearch->text().trimmed();
+                if (!isImportLink(link)) return;
+                clearServerSearch();
+                emit importSearchLinkRequested(link);
+            });
+            box->addWidget(serverSearch);
             auto *actions = new QHBoxLayout(); actions->setSpacing(8);
             auto action = [&](const QString &label, const QString &icon, auto signal) {
                 auto *button = new QPushButton(Icons::icon(icon, QColor(kMuted), QColor(kAccent), 18), label, page);
@@ -843,7 +860,10 @@ namespace GreenRhythm {
             };
             actions->addWidget(action(tr("Выбрать"), "gr-nav-servers", &MainShell::chooseSelectedRequested));
             actions->addWidget(action(tr("Добавить"), "gr-plus", &MainShell::addServerRequested));
-            actions->addWidget(action(tr("Вставить"), "gr-clipboard", &MainShell::pasteRequested));
+            auto *paste = action(tr("Вставить"), "gr-clipboard", &MainShell::pasteRequested);
+            paste->setObjectName("grPasteServers");
+            paste->setToolTip(tr("Вставить подписку или несколько серверов из буфера обмена"));
+            actions->addWidget(paste);
             actions->addStretch();
             auto *manage = action(tr("Группы"), "gr-list", &MainShell::manageServerGroupsRequested);
             manage->setObjectName("grManageServerGroups");
@@ -1080,6 +1100,10 @@ namespace GreenRhythm {
     }
 
     bool MainShell::isServersPageVisible() const { return pages->currentIndex() == 1; }
+
+    void MainShell::clearServerSearch() {
+        if (serverSearch) serverSearch->clear();
+    }
 
     void MainShell::setServerImportStatus(const QString &message, bool warning) {
         if (!serverImportStatus) return;

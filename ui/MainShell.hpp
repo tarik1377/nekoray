@@ -70,6 +70,7 @@ namespace GreenRhythm {
         void focusSearch();
         void setSearchResultCount(int visible, int total);
         void setServerImportStatus(const QString &message, bool warning);
+        void clearServerSearch();
         bool isServersPageVisible() const;
         void setServerRemovalEnabled(bool enabled);
         void setSubscriptionRemovalVisible(bool visible);
@@ -297,6 +298,7 @@ namespace GreenRhythm {
         void removeSelectedServersRequested();
         void removeSubscriptionRequested();
         void pasteRequested();
+        void importSearchLinkRequested(const QString &link);
         void chooseSelectedRequested();
         void scanRequested();
         void testServersRequested();
