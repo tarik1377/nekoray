@@ -368,7 +368,9 @@ jobs:
   # там же. Пока она в бете, её поломка не имеет права задержать выпуск под
   # Windows, которым пользуются сегодня.
   build-macos:
-    timeout-minutes: 20
+    # A cold Intel runner needs about 20 min just to install Qt, compile
+    # dependencies, build and run CTest. Allow time for the DMG and smoke test.
+    timeout-minutes: 40
     strategy:
       matrix:
         include:
